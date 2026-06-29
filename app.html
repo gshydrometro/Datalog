@@ -247,29 +247,64 @@ function toast(msg, ms=2500) {
   setTimeout(() => el.classList.remove('show'), ms);
 }
 
-function signIn() {
-  const client = google.accounts.oauth2.initTokenClient({
+// ── Persistent session ──
+function getTokenClient(prompt = '') {
+  return google.accounts.oauth2.initTokenClient({
     client_id: CLIENT_ID,
     scope: SCOPE + ' https://www.googleapis.com/auth/userinfo.profile',
+    prompt,
     callback: async (resp) => {
-      if (resp.error) { toast('⚠ Error al iniciar sesión'); return; }
+      if (resp.error) {
+        if (prompt === '') { localStorage.removeItem('dl_user'); showLogin(); }
+        else { toast('⚠ Error al iniciar sesión'); }
+        return;
+      }
       accessToken = resp.access_token;
       await loadUserInfo();
-      document.getElementById('login-screen').style.display = 'none';
-      document.getElementById('app-screen').style.display = 'block';
+      showApp();
       await initSheet();
       await loadFromSheet();
     }
   });
-  client.requestAccessToken();
+}
+
+// On page load: try silent refresh if user was previously logged in
+window.addEventListener('load', () => {
+  const saved = localStorage.getItem('dl_user');
+  if (saved) {
+    try {
+      // Pre-fill UI so it feels instant
+      const u = JSON.parse(saved);
+      currentUser = u;
+      document.getElementById('user-name').textContent = u.name || u.email || '';
+      const av = document.getElementById('user-avatar');
+      if (u.picture) { av.src = u.picture; av.style.display = 'inline-block'; }
+      // Silent token refresh (no popup)
+      getTokenClient('').requestAccessToken();
+    } catch(e) { localStorage.removeItem('dl_user'); }
+  }
+});
+
+function signIn() {
+  getTokenClient('select_account').requestAccessToken();
+}
+
+function showLogin() {
+  document.getElementById('login-screen').style.display = 'flex';
+  document.getElementById('app-screen').style.display = 'none';
+}
+
+function showApp() {
+  document.getElementById('login-screen').style.display = 'none';
+  document.getElementById('app-screen').style.display = 'block';
 }
 
 function signOut() {
   google.accounts.oauth2.revoke(accessToken, () => {});
   accessToken = null;
   state = { entries: {}, history: [] };
-  document.getElementById('app-screen').style.display = 'none';
-  document.getElementById('login-screen').style.display = 'flex';
+  localStorage.removeItem('dl_user');
+  showLogin();
 }
 
 async function loadUserInfo() {
@@ -277,6 +312,7 @@ async function loadUserInfo() {
     const r = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', { headers: { Authorization: 'Bearer ' + accessToken } });
     const u = await r.json();
     currentUser = u;
+    localStorage.setItem('dl_user', JSON.stringify({ name: u.name, email: u.email, picture: u.picture }));
     document.getElementById('user-name').textContent = u.name || u.email || '';
     const av = document.getElementById('user-avatar');
     if (u.picture) { av.src = u.picture; av.style.display = 'inline-block'; }
